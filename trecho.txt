@@ -1,0 +1,2 @@
+duração do trecho: 3016 ms
+OK
