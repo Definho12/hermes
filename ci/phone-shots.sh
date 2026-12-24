@@ -25,7 +25,7 @@ sleep 45; shot 7-link-real
 
 # real: download 0:02–0:05 of it (cut on the phone, H.264), as if WhatsApp were on
 adb shell am force-stop $PKG; sleep 1
-adb shell am start -n $PKG/.MainActivity --es test_url "$URL" --es test_choice "v2|Video|720|Mp3|false|2.0|5.0|true"
+adb shell "am start -n $PKG/.MainActivity --es test_url '$URL' --es test_choice 'v2|Video|720|Mp3|false|2.0|5.0|true'"
 for i in $(seq 1 40); do
   sleep 5
   adb shell content query --uri content://media/external/video/media --projection _display_name:_size:duration:relative_path > shots/videos.txt 2>&1

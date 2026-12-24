@@ -145,7 +145,7 @@ fun App(window: java.awt.Window) {
                 Column(Modifier.fillMaxSize().verticalScroll(left).padding(end = 12.dp, bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     LinkBox()
                     AnimatedVisibility(UiState.probe != Probe.Idle, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                        OptionsCard(UiState.probe, UiState.choice, { UiState.choice = it }, listRx.containsMatchIn(UiState.text), { u, m -> Cover(u, m) }, ::download, ::clear)
+                        OptionsCard(UiState.probe, UiState.choice, { UiState.choice = it }, listRx.containsMatchIn(UiState.text), { u, m -> Cover(u, m) }, ::download, ::clear, compact = true)
                     }
                     if (UiState.probe == Probe.Idle) Welcome()
                 }

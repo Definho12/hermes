@@ -25,6 +25,10 @@ data class Info(
     val videos: List<VideoOpt> = emptyList(),   // highest first
     val audioBytes: Long? = null,                // the best sound alone, as the site has it
     val live: Boolean = false,
+    /** The site says plainly there is no picture (SoundCloud, Bandcamp…). */
+    val audioOnly: Boolean = false,
+    /** Size of the biggest file, for links that do not describe their qualities (a direct .mp4). */
+    val anyBytes: Long? = null,
 ) {
     val hasVideo: Boolean get() = videos.isNotEmpty()
 }
@@ -61,10 +65,16 @@ object Media {
         }
         val duration = o.num("duration")
         val formats = o.optJSONArray("formats") ?: JSONArray().apply { put(o) }
+        var allAudio = formats.length() > 0
+        var biggest: Long? = null
+        for (i in 0 until formats.length()) formats.optJSONObject(i)?.let { f ->
+            if (f.optString("vcodec") != "none") allAudio = false
+            size(f, duration)?.let { if (biggest == null || it > biggest!!) biggest = it }
+        }
         return Info(
             source, title, uploader, site, duration, thumb,
             videos = videoOptions(formats, duration), audioBytes = bestAudio(formats, duration)?.second,
-            live = o.optBoolean("is_live", false),
+            live = o.optBoolean("is_live", false), audioOnly = allAudio, anyBytes = biggest,
         )
     }
 
@@ -129,7 +139,7 @@ object Media {
     fun estimate(info: Info, c: Choice): Long? {
         val d = info.duration
         val full: Long? = when (c.mode) {
-            Mode.Video -> pick(info, c.height)?.bytes
+            Mode.Video -> pick(info, c.height)?.bytes ?: info.anyBytes.takeIf { info.videos.isEmpty() }
             Mode.Audio -> if (c.audio == AudioFormat.Mp3) d?.let { (it * MP3_BPS).roundToLong() } else info.audioBytes
         }
         full ?: return null

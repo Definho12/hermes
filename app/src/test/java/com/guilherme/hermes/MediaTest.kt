@@ -62,6 +62,15 @@ class MediaTest {
         assertEquals("{\"a\":1}", Media.jsonIn("WARNING: algo\n{\"a\":1}\n"))
     }
 
+    @Test fun directFilesAndAudioSites() {
+        // a direct .mp4: the generic reader gives no height and no codec
+        val direct = Media.parse("""{"title":"Video de teste","formats":[{"url":"http://x/v.mp4","ext":"mp4","filesize":154902}]}""", "http://x/v.mp4")
+        assertFalse(direct.audioOnly)
+        assertEquals(154902L, Media.estimate(direct, Choice(Mode.Video)))
+        val sc = Media.parse("""{"title":"Faixa","duration":200,"formats":[{"vcodec":"none","acodec":"opus","abr":128,"filesize":3200000}]}""", "https://soundcloud.com/a/b")
+        assertTrue(sc.audioOnly)
+    }
+
     @Test fun whatsappRules() {
         assertEquals(Whats.Fit.Yes, Whats.fit(40 * MB))
         assertEquals(Whats.Fit.GoodNet, Whats.fit(80 * MB))

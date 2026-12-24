@@ -218,6 +218,8 @@ sealed class Probe {
 fun OptionsCard(
     probe: Probe, choice: Choice, setChoice: (Choice) -> Unit, listLink: Boolean,
     thumb: @Composable (String?, Modifier) -> Unit, onDownload: () -> Unit, onCancel: () -> Unit,
+    /** PC: the cover beside the title, so the whole card fits the window. */
+    compact: Boolean = false,
 ) {
     val info = (probe as? Probe.Ready)?.info
     Card(Modifier.animateContentSize(), pad = 0.dp) {
@@ -232,7 +234,7 @@ fun OptionsCard(
                     Spacer(Modifier.height(10.dp)); Progress(35f, Modifier.width(120.dp))
                 }
             }
-            is Probe.Ready -> Header(probe.info, choice.mode, thumb)
+            is Probe.Ready -> if (compact) SideHeader(probe.info, choice.mode, thumb) else Header(probe.info, choice.mode, thumb)
             is Probe.Failed -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
                 Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Pal.WarnDim), contentAlignment = Alignment.Center) { Icon(Ico.Alert, Pal.Warn, 18.dp) }
                 Spacer(Modifier.width(12.dp))
@@ -252,7 +254,7 @@ fun OptionsCard(
 
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             // ---- video or audio
-            val audioOnly = info != null && !info.isPlaylist && !info.hasVideo
+            val audioOnly = info != null && !info.isPlaylist && info.audioOnly
             if (audioOnly && choice.mode == Mode.Video) LaunchedEffect(Unit) { setChoice(choice.copy(mode = Mode.Audio)) }
             if (!audioOnly) Column {
                 Label("Formato")
@@ -335,6 +337,26 @@ private fun Header(info: Info, mode: Mode, thumb: @Composable (String?, Modifier
         T(info.title.ifBlank { "Sem título" }, Pal.Text, 17.sp, FontWeight.SemiBold, lines = 2, lineHeight = 22.sp)
         Spacer(Modifier.height(3.dp))
         T(listOf(info.site, info.uploader).filter { it.isNotBlank() }.joinToString(" · "), Pal.Faint, 13.sp, lines = 1)
+    }
+}
+
+@Composable
+private fun SideHeader(info: Info, mode: Mode, thumb: @Composable (String?, Modifier) -> Unit) {
+    Row(Modifier.padding(start = 14.dp, end = 16.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(width = 176.dp, height = 99.dp).clip(RoundedCornerShape(12.dp)).background(Pal.Raised)) {
+            if (info.thumbnail != null) thumb(info.thumbnail, Modifier.fillMaxSize()) else NoCover(mode, Modifier.fillMaxSize())
+            when {
+                info.isPlaylist -> Badge("Playlist · ${info.count}")
+                info.live -> Badge("AO VIVO")
+                info.duration != null -> Badge(Clock.format(info.duration))
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            T(info.title.ifBlank { "Sem título" }, Pal.Text, 16.sp, FontWeight.SemiBold, lines = 3, lineHeight = 21.sp)
+            Spacer(Modifier.height(4.dp))
+            T(listOf(info.site, info.uploader).filter { it.isNotBlank() }.joinToString(" · "), Pal.Faint, 13.sp, lines = 2)
+        }
     }
 }
 
