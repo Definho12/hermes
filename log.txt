@@ -1,0 +1,3 @@
+24/12 18:00:42.482  iniciando (Java 17.0.21.1, Linux)
+24/12 18:00:43.022  yt-dlp: /opt/pipx_bin/yt-dlp versão 2026.12.12 · ffmpeg: /usr/bin
+24/12 18:00:54.881  saindo
