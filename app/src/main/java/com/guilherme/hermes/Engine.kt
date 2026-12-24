@@ -230,9 +230,9 @@ object Engine {
         }
         val dir = File(app.cacheDir, "dl/$id").apply { deleteRecursively(); mkdirs() }
         val c = item.choice
-        // A part of a video up to 20 minutes: download it whole and cut it here to the exact
-        // second (yt-dlp alone would start at the nearest keyframe). Longer ones: only the part.
-        val cutHere = c.trimmed && c.mode == Mode.Video && !c.playlist && (item.duration ?: Double.MAX_VALUE) <= 20 * 60
+        // A part of a video up to 20 minutes (or of unknown length): download it whole and cut it
+        // here to the exact second (yt-dlp alone starts at the nearest keyframe). Longer: only the part.
+        val cutHere = c.trimmed && c.mode == Mode.Video && !c.playlist && (item.duration ?: 0.0) <= 20 * 60
         val req = YoutubeDLRequest(item.source)
         req.addCommands(Formats.args(c, preciseCut = false, cutHere = !cutHere))
         req.addOption("-o", File(dir, Formats.TEMPLATE).absolutePath)

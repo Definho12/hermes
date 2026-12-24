@@ -56,7 +56,11 @@ jobs:
       - name: Report
         if: always()
         run: |
-          { cat shots/install.txt; cat shots/videos.txt; grep -E "E AndroidRuntime|FATAL|Swallow" shots/logcat.txt | head -25; } 2>/dev/null | while IFS= read -r line; do echo "::warning::${line}"; done || true
+          { cat shots/install.txt; cat shots/videos.txt; cat shots/trecho.txt; grep -E "E AndroidRuntime|FATAL|Swallow" shots/logcat.txt | head -25; } 2>/dev/null | while IFS= read -r line; do echo "::warning::${line}"; done || true
+      - name: The part must be exact
+        id: part
+        continue-on-error: true
+        run: grep -q OK shots/trecho.txt || { echo "::error::o trecho baixado no celular não tem 3 s"; exit 1; }
       - name: Publish screenshots to the "phone-shots" branch
         if: always()
         run: |
@@ -65,3 +69,6 @@ jobs:
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
           git add -A && git commit -q -m "phone shots ${{ github.run_number }}"
           git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" phone-shots
+      - name: Fail if the part was not exact
+        if: steps.part.outcome == 'failure'
+        run: exit 1

@@ -33,5 +33,9 @@ for i in $(seq 1 40); do
 done
 sleep 3; shot 8-baixado
 cat shots/videos.txt
+# the part asked was 0:02–0:05: the saved video must last about 3 s
+D=$(grep -o "duration=[0-9]*" shots/videos.txt | head -1 | cut -d= -f2)
+echo "duração do trecho: ${D} ms" | tee shots/trecho.txt
+if [ -n "$D" ] && [ "$D" -ge 2700 ] && [ "$D" -le 3300 ]; then echo OK >> shots/trecho.txt; else echo ERRADO >> shots/trecho.txt; fi
 adb logcat -d -s Swallow:* AndroidRuntime:E > shots/logcat.txt || true
 exit 0
