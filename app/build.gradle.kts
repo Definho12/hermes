@@ -12,12 +12,13 @@ android {
         applicationId = "com.guilherme.hermes"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "2.0"
 
         ndk {
             // only modern phones: keeps the app much smaller
-            abiFilters += listOf("arm64-v8a")
+            // the build machine's test phone (emulator) is x86_64
+            abiFilters += if (project.hasProperty("emu")) listOf("x86_64") else listOf("arm64-v8a")
         }
     }
 
@@ -72,6 +73,11 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    implementation("io.coil-kt:coil-compose:2.7.0")                     // covers in the list
+    implementation("androidx.media3:media3-transformer:1.5.1")         // exact cut + WhatsApp size
+    implementation("androidx.media3:media3-effect:1.5.1")
+    implementation("androidx.media3:media3-common:1.5.1")
 
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")

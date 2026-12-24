@@ -4,13 +4,19 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,10 +40,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,334 +51,232 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.guilherme.hermes.shared.AudioFormat
+import coil.compose.AsyncImage
+import com.guilherme.hermes.shared.Act
 import com.guilherme.hermes.shared.Choice
+import com.guilherme.hermes.shared.DownloadCard
+import com.guilherme.hermes.shared.Formats
 import com.guilherme.hermes.shared.Ico
 import com.guilherme.hermes.shared.Icon
+import com.guilherme.hermes.shared.Info
 import com.guilherme.hermes.shared.Mode
-import com.guilherme.hermes.shared.Quality
+import com.guilherme.hermes.shared.OptionsCard
+import com.guilherme.hermes.shared.Pal
+import com.guilherme.hermes.shared.Photos
+import com.guilherme.hermes.shared.Pill
+import com.guilherme.hermes.shared.Probe
+import com.guilherme.hermes.shared.T
+import com.guilherme.hermes.shared.Tone
+import com.guilherme.hermes.shared.doneLine
+import kotlinx.coroutines.delay
+
+/** What the build machine's screenshots show (null = the real app). */
+data class Demo(val text: String, val probe: Probe, val choice: Choice)
+
+private val listRx = Regex("list=|/playlist|/sets/|/album/|/channel/|/@[^/]+/?(videos)?$")
 
 @Composable
-fun SwallowApp(incoming: String?, onIncomingUsed: () -> Unit) {
+fun SwallowApp(incoming: String?, onIncomingUsed: () -> Unit, demo: Demo? = null) {
     val items by Engine.items.collectAsState()
-    var text by remember { mutableStateOf("") }
-    var choice by remember { mutableStateOf(Engine.lastChoice) }
+    var text by remember { mutableStateOf(demo?.text ?: "") }
+    var choice by remember { mutableStateOf(demo?.choice ?: Engine.lastChoice) }
+    var probe by remember { mutableStateOf(demo?.probe ?: Probe.Idle) }
+    var search by remember { mutableStateOf(0) }       // bumps when the person asks to search the words
     var details by remember { mutableStateOf<Item?>(null) }
-    val ctx = LocalContext.current
     val focus = LocalFocusManager.current
 
-    // a link shared from another app lands in the box, ready to download
-    LaunchedEffect(incoming) {
-        if (incoming != null) { text = incoming; onIncomingUsed() }
+    // a link shared from another app lands in the box and is read right away
+    LaunchedEffect(incoming) { if (incoming != null) { text = incoming; onIncomingUsed() } }
+
+    // read the link (after a short pause in typing); plain words only when "Buscar" is pressed
+    LaunchedEffect(text, search) {
+        if (demo != null) return@LaunchedEffect
+        val entries = Formats.split(text)
+        val hasLink = Formats.linkIn(text) != null
+        when {
+            entries.isEmpty() -> { probe = Probe.Idle; return@LaunchedEffect }
+            entries.size > 1 -> { probe = Probe.Many(entries.size); return@LaunchedEffect }
+            !hasLink && search == 0 -> { probe = Probe.Idle; return@LaunchedEffect }
+        }
+        delay(if (hasLink) 350 else 0)
+        val src = Formats.source(entries[0]) ?: return@LaunchedEffect
+        if (Photos.isPhotoLink(src)) { probe = Probe.Failed(src, "Toque em Baixar para salvar a imagem ou o GIF.", "Foto ou GIF do post"); return@LaunchedEffect }
+        probe = Probe.Reading(src)
+        probe = try {
+            val info = Engine.probe(src)
+            choice = choice.copy(start = null, end = null)
+            Probe.Ready(info)
+        } catch (e: Throwable) {
+            Probe.Failed(src, (e.message ?: "Erro") + ". Dá para tentar baixar mesmo assim.")
+        }
     }
 
-    fun go() {
-        val n = Engine.enqueue(text, choice)
-        if (n > 0) { text = ""; focus.clearFocus() }
+    fun clear() { text = ""; probe = Probe.Idle; search = 0; focus.clearFocus() }
+    fun download() {
+        val info = (probe as? Probe.Ready)?.info
+        if (Engine.enqueue(text, choice, info) > 0) { choice = choice.forNext(); clear() }
     }
 
-    Column(
-        Modifier.fillMaxSize().background(C.Bg).statusBarsPadding().navigationBarsPadding().imePadding()
-    ) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.mark), null, Modifier.size(28.dp))
+    Column(Modifier.fillMaxSize().background(Pal.Bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        // ---- top
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.Image(painterResource(R.drawable.mark), null, Modifier.size(30.dp))
             Spacer(Modifier.width(10.dp))
-            Text("Swallow", color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, fontFamily = Inter)
+            T("Swallow", Pal.Text, 22.sp, FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
-            if (items.any { !it.active }) {
-                TextButton(onClick = { Engine.clearFinished() }) { Text("Limpar lista", color = C.Sub, fontSize = 13.sp) }
-            }
+            val busy = items.count { it.active }
+            if (busy > 0) T("$busy baixando", Pal.Accent, 13.sp, FontWeight.Medium, Modifier.padding(end = 8.dp))
         }
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item { LinkBox(text, { text = it; search = 0 }, onSearch = { search++ }) }
             item {
-                InputCard(text, { text = it }, choice, { choice = it }, onGo = { go() })
+                AnimatedVisibility(probe != Probe.Idle, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    OptionsCard(probe, choice, { choice = it }, listRx.containsMatchIn(text), { u, m -> Cover(u, m) }, ::download, ::clear)
+                }
             }
-            if (items.isEmpty()) {
-                item { EmptyHint() }
+            if (items.isEmpty() && probe == Probe.Idle) item { Welcome() }
+            if (items.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    T("Downloads", Pal.Text, 16.sp, FontWeight.SemiBold, Modifier.weight(1f))
+                    if (items.any { !it.active }) T("Limpar concluídos", Pal.Faint, 13.sp,
+                        Modifier.clip(RoundedCornerShape(8.dp)).clickable { Engine.clearFinished() }.padding(horizontal = 8.dp, vertical = 6.dp))
+                }
             }
-            items(items, key = { it.id }) { item ->
-                DownloadRow(item, onDetails = { details = it })
-            }
+            items(items, key = { it.id }) { DownloadRow(it) { d -> details = d } }
             item { Footer() }
         }
     }
 
-    details?.let { d ->
-        val clip = LocalClipboardManager.current
-        AlertDialog(
-            onDismissRequest = { details = null },
-            containerColor = C.Surface,
-            title = { Text(d.message, color = C.Text, fontSize = 17.sp, fontFamily = Inter) },
-            text = {
-                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
-                    Text(d.source, color = C.Sub, fontSize = 13.sp, fontFamily = Inter)
-                    Spacer(Modifier.height(10.dp))
-                    SelectionContainer {
-                        Text(d.detail.ifBlank { "Sem mais detalhes." }, color = C.Faint, fontSize = 12.sp, lineHeight = 16.sp)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { Engine.retry(d.id); details = null }) { Text("Tentar de novo", color = C.Accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    clip.setText(AnnotatedString(d.source + "\n\n" + d.detail))
-                    Toast.makeText(ctx, "Copiado", Toast.LENGTH_SHORT).show()
-                }) { Text("Copiar detalhes", color = C.Sub) }
-            },
-        )
+    details?.let { d -> Details(d) { details = null } }
+}
+
+/** Shows a cover from the internet (or one of the build machine's sample pictures). */
+@Composable
+fun Cover(url: String?, modifier: Modifier) {
+    when {
+        url == null -> {}
+        url.startsWith("demo:") -> androidx.compose.foundation.Image(painterResource(when (url) {
+            "demo:a" -> R.drawable.demo_a; "demo:b" -> R.drawable.demo_b; else -> R.drawable.demo_c
+        }), null, modifier, contentScale = ContentScale.Crop)
+        else -> AsyncImage(model = url, contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop)
     }
 }
 
 @Composable
-private fun InputCard(text: String, setText: (String) -> Unit, choice: Choice, setChoice: (Choice) -> Unit, onGo: () -> Unit) {
+private fun LinkBox(text: String, setText: (String) -> Unit, onSearch: () -> Unit) {
     val clip = LocalClipboardManager.current
-    val looksLikeList = Regex("list=|/playlist|/sets/|/album/|/channel/|/@[^/]+/?(videos)?$").containsMatchIn(text)
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.Surface).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Field)
-                .border(1.dp, C.Line, RoundedCornerShape(12.dp)).padding(start = 14.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    val words = text.isNotBlank() && Formats.linkIn(text) == null
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Pal.Surface).border(1.dp, Pal.Line, RoundedCornerShape(20.dp)).padding(6.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (words) Ico.Search else Ico.Down, if (text.isBlank()) Pal.Faint else Pal.Accent, 18.dp)
+            Spacer(Modifier.width(12.dp))
             Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
-                if (text.isEmpty()) Text("Cole o link aqui, ou escreva para buscar", color = C.Faint, fontSize = 15.sp, fontFamily = Inter)
+                if (text.isEmpty()) T("Cole um link ou pesquise um vídeo", Pal.Faint, 15.sp, lines = 1)
                 BasicTextField(
-                    value = text,
-                    onValueChange = setText,
-                    textStyle = TextStyle(color = C.Text, fontSize = 15.sp, fontFamily = Inter),
-                    cursorBrush = SolidColor(C.Accent),
-                    maxLines = 4,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { onGo() }),
+                    value = text, onValueChange = setText, maxLines = 4,
+                    textStyle = TextStyle(color = Pal.Text, fontSize = 15.sp, fontFamily = Inter),
+                    cursorBrush = SolidColor(Pal.Accent),
+                    keyboardOptions = KeyboardOptions(imeAction = if (words) ImeAction.Search else ImeAction.Done),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (text.isEmpty()) {
-                Pill("Colar", Ico.Paste) { clip.getText()?.text?.let(setText) }
-            } else {
-                Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable { setText("") }, contentAlignment = Alignment.Center) {
-                    Icon(Ico.Close, C.Sub, 16.dp)
-                }
-            }
+            if (text.isEmpty()) Pill("Colar", Ico.Paste) { clip.getText()?.text?.let(setText) }
+            else Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).clickable { setText("") }, contentAlignment = Alignment.Center) { Icon(Ico.Close, Pal.Sub, 16.dp) }
         }
-
-        // video or audio
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Field).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Segment("Vídeo", Ico.Video, choice.mode == Mode.Video, Modifier.weight(1f)) { setChoice(choice.copy(mode = Mode.Video)) }
-            Segment("Áudio", Ico.Audio, choice.mode == Mode.Audio, Modifier.weight(1f)) { setChoice(choice.copy(mode = Mode.Audio)) }
-        }
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (choice.mode == Mode.Video) {
-                for (q in Quality.entries) Chip(q.label, choice.quality == q, Modifier.weight(1f)) { setChoice(choice.copy(quality = q)) }
-            } else {
-                Chip("MP3", choice.audio == AudioFormat.Mp3, Modifier.weight(1f)) { setChoice(choice.copy(audio = AudioFormat.Mp3)) }
-                Chip("Original", choice.audio == AudioFormat.Original, Modifier.weight(1f)) { setChoice(choice.copy(audio = AudioFormat.Original)) }
-            }
-        }
-        if (choice.mode == Mode.Audio) {
-            Text(
-                if (choice.audio == AudioFormat.Mp3) "MP3 toca em qualquer lugar." else "Original: o áudio como veio do site, sem converter (melhor qualidade, arquivo menor).",
-                color = C.Faint, fontSize = 12.sp, fontFamily = Inter, modifier = Modifier.padding(horizontal = 4.dp),
-            )
-        }
-
-        if (looksLikeList || choice.playlist) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Baixar a lista inteira", color = C.Text, fontSize = 14.sp, fontFamily = Inter)
-                    Text("Desligado: só o vídeo do link", color = C.Faint, fontSize = 12.sp, fontFamily = Inter)
-                }
-                Switch(
-                    checked = choice.playlist, onCheckedChange = { setChoice(choice.copy(playlist = it)) },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = C.OnAccent, checkedTrackColor = C.Accent,
-                        uncheckedThumbColor = C.Sub, uncheckedTrackColor = C.Field, uncheckedBorderColor = C.Border,
-                    ),
-                )
-            }
-        }
-
-        val enabled = text.isNotBlank()
-        Box(
-            Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(12.dp))
-                .background(if (enabled) C.Accent else C.Raised)
-                .clickable(enabled = enabled) { onGo() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                if (text.isNotBlank() && com.guilherme.hermes.shared.Formats.linkIn(text) == null) "Buscar e baixar" else "Baixar",
-                color = if (enabled) C.OnAccent else C.Faint, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, fontFamily = Inter,
-            )
-        }
+        if (words) com.guilherme.hermes.shared.Button("Buscar no YouTube", Modifier.fillMaxWidth().padding(4.dp), primary = false, icon = Ico.Search, onClick = onSearch)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Segment(label: String, icon: Ico, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier.height(42.dp).clip(RoundedCornerShape(9.dp)).background(if (selected) C.Raised else Color.Transparent)
-            .clickable(onClick = onClick),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, if (selected) C.Accent else C.Sub, 18.dp)
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = if (selected) C.Text else C.Sub, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, fontFamily = Inter)
-    }
-}
-
-@Composable
-private fun Chip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier.height(36.dp).clip(RoundedCornerShape(9.dp))
-            .background(if (selected) C.AccentDim else Color.Transparent)
-            .border(1.dp, if (selected) C.Accent.copy(alpha = 0.6f) else C.Line, RoundedCornerShape(9.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = if (selected) C.Accent else C.Sub, fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFamily = Inter)
-    }
-}
-
-@Composable
-private fun Pill(label: String, icon: Ico, onClick: () -> Unit) {
-    Row(
-        Modifier.clip(RoundedCornerShape(9.dp)).background(C.Raised).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, C.Sub, 15.dp)
-        Spacer(Modifier.width(6.dp))
-        Text(label, color = C.Text, fontSize = 13.sp, fontFamily = Inter)
-    }
-}
-
-@Composable
-private fun Action(label: String, icon: Ico, color: Color = C.Sub, onClick: () -> Unit) {
-    Row(
-        Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, color, 15.dp)
-        Spacer(Modifier.width(6.dp))
-        Text(label, color = color, fontSize = 13.sp, fontFamily = Inter)
+private fun Welcome() {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        T("Baixe de onde quiser", Pal.Text, 16.sp, FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (s in listOf("YouTube", "TikTok", "Instagram", "X", "Facebook", "Reddit", "Kwai", "Twitch", "Pinterest", "SoundCloud", "Vimeo", "Threads", "Bluesky", "Dailymotion"))
+                T(s, Pal.Sub, 13.sp, Modifier.clip(RoundedCornerShape(9.dp)).background(Pal.Surface).border(1.dp, Pal.Line, RoundedCornerShape(9.dp)).padding(horizontal = 10.dp, vertical = 6.dp))
+            T("e mais de 1.800 sites", Pal.Faint, 13.sp, Modifier.padding(horizontal = 4.dp, vertical = 6.dp))
+        }
+        T("Dica: em qualquer app, toque em Compartilhar e escolha Swallow.", Pal.Faint, 13.sp, lineHeight = 18.sp)
     }
 }
 
 @Composable
 private fun DownloadRow(item: Item, onDetails: (Item) -> Unit) {
     val ctx = LocalContext.current
-    val running = item.state == State.Running
-    val failed = item.state == State.Failed
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Surface)
-            .clickable {
-                when (item.state) {
-                    State.Done -> open(ctx, item)
-                    State.Failed -> onDetails(item)
-                    else -> {}
-                }
-            }
-            .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)
-            .animateContentSize(),
-    ) {
-        Row(verticalAlignment = Alignment.Top) {
-            Box(
-                Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(if (running) C.AccentDim else C.Raised),
-                contentAlignment = Alignment.Center,
-            ) {
-                val ico = when {
-                    item.state == State.Done -> Ico.Check
-                    failed -> Ico.Alert
-                    item.choice.mode == Mode.Video -> Ico.Video
-                    else -> Ico.Audio
-                }
-                Icon(ico, when { running -> C.Accent; failed -> C.Bad; else -> C.Sub }, 18.dp)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f).padding(end = 6.dp)) {
-                Text(item.shownTitle, color = C.Text, fontSize = 15.sp, fontFamily = Inter, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(2.dp))
-                Text("${item.site} · ${item.choice.label}", color = C.Faint, fontSize = 12.sp, fontFamily = Inter, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    item.message,
-                    color = when { failed -> C.Bad; running -> C.Accent; else -> C.Sub },
-                    fontSize = 13.sp, fontFamily = Inter, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (running) {
-            Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { item.pct / 100f },
-                modifier = Modifier.fillMaxWidth().padding(end = 6.dp).height(3.dp).clip(RoundedCornerShape(2.dp)),
-                color = C.Accent, trackColor = C.Raised, gapSize = 0.dp, drawStopIndicator = {},
-            )
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
-            when (item.state) {
-                State.Queued, State.Running -> Action("Cancelar", Ico.Stop) { Engine.cancel(item.id) }
-                State.Done -> {
-                    Action("Apagar da lista", Ico.Close, C.Faint) { Engine.remove(item.id) }
-                    if (item.files.size == 1) Action("Compartilhar", Ico.Share) { share(ctx, item) }
-                    Action("Abrir", Ico.Open, C.Text) { open(ctx, item) }
-                }
-                State.Failed, State.Canceled -> {
-                    Action("Apagar da lista", Ico.Close, C.Faint) { Engine.remove(item.id) }
-                    if (failed) Action("Detalhes", Ico.Alert) { onDetails(item) }
-                    Action("Tentar de novo", Ico.Retry, C.Text) { Engine.retry(item.id) }
-                }
-            }
-        }
+    val tone = when (item.state) {
+        State.Running -> Tone.Busy; State.Done -> Tone.Good; State.Failed -> Tone.Bad; else -> Tone.Normal
     }
+    val video = item.files.firstOrNull()?.mime?.startsWith("video") ?: (item.choice.mode == Mode.Video)
+    val acts = when (item.state) {
+        State.Queued, State.Running -> listOf(Act("Cancelar", Ico.Stop) { Engine.cancel(item.id) })
+        State.Done -> listOfNotNull(
+            Act("Tirar", Ico.Close) { Engine.remove(item.id) },
+            if (item.files.size == 1) Act("Compartilhar", Ico.Share, strong = true) { share(ctx, item) } else null,
+            Act("Abrir", Ico.Open, strong = true) { open(ctx, item) },
+        )
+        State.Failed -> listOf(Act("Tirar", Ico.Close) { Engine.remove(item.id) }, Act("Detalhes", Ico.Alert) { onDetails(item) },
+            Act("Tentar de novo", Ico.Retry, strong = true) { Engine.retry(item.id) })
+        State.Canceled -> listOf(Act("Tirar", Ico.Close) { Engine.remove(item.id) }, Act("Tentar de novo", Ico.Retry, strong = true) { Engine.retry(item.id) })
+    }
+    DownloadCard(
+        title = item.shownTitle, meta = "${item.site} · ${item.choice.label}", status = item.message, tone = tone, pct = item.pct,
+        mode = item.choice.mode, cover = item.cover, thumb = { u, m -> Cover(u, m) }, actions = acts,
+        extra = if (item.state == State.Done && item.bytes > 0) doneLine(item.bytes, video) else null,
+        onClick = when (item.state) { State.Done -> ({ open(ctx, item) }); State.Failed -> ({ onDetails(item) }); else -> null },
+    )
 }
 
 @Composable
-private fun EmptyHint() {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Funciona com YouTube, Instagram, TikTok, X, Facebook, Reddit, Kwai, SoundCloud, Vimeo, Twitch e centenas de outros sites. Posts só com foto (como no X) baixam a imagem.",
-            color = C.Sub, fontSize = 14.sp, fontFamily = Inter, lineHeight = 20.sp)
-        Text("Dica: em qualquer app, toque em Compartilhar e escolha Swallow.",
-            color = C.Faint, fontSize = 13.sp, fontFamily = Inter, lineHeight = 18.sp)
-    }
+private fun Details(d: Item, close: () -> Unit) {
+    val clip = LocalClipboardManager.current
+    val ctx = LocalContext.current
+    AlertDialog(
+        onDismissRequest = close, containerColor = Pal.Surface,
+        title = { T(d.message, Pal.Text, 17.sp, FontWeight.SemiBold) },
+        text = {
+            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                T(d.source, Pal.Sub, 13.sp)
+                Spacer(Modifier.height(10.dp))
+                SelectionContainer { T(d.detail.ifBlank { "Sem mais detalhes." }, Pal.Faint, 12.sp, lineHeight = 16.sp) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { Engine.retry(d.id); close() }) { T("Tentar de novo", Pal.Accent, 14.sp, FontWeight.SemiBold) } },
+        dismissButton = {
+            TextButton(onClick = {
+                clip.setText(AnnotatedString(d.source + "\n\n" + d.detail))
+                Toast.makeText(ctx, "Copiado", Toast.LENGTH_SHORT).show()
+            }) { T("Copiar detalhes", Pal.Sub, 14.sp) }
+        },
+    )
 }
 
 @Composable
 private fun Footer() {
     val version by Engine.version.collectAsState()
     val status by Engine.updateStatus.collectAsState()
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Vídeos ficam em Filmes › Swallow e fotos em Imagens › Swallow (aparecem na galeria). Áudios ficam em Música › Swallow.",
-            color = C.Faint, fontSize = 12.sp, fontFamily = Inter, lineHeight = 17.sp)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        T("Vídeos ficam em Filmes › Swallow, fotos em Imagens › Swallow e áudios em Música › Swallow.", Pal.Faint, 12.sp, lineHeight = 17.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Motor de download: " + (version ?: "preparando…") + (status?.let { " · $it" } ?: ""),
-                color = C.Faint, fontSize = 12.sp, fontFamily = Inter, modifier = Modifier.weight(1f))
-            TextButton(onClick = { Engine.updateYtDlp() }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text("Atualizar", color = C.Sub, fontSize = 12.sp, fontFamily = Inter)
-            }
+            T("Motor de download " + (version ?: "preparando…") + (status?.let { " · $it" } ?: ""), Pal.Faint, 12.sp, Modifier.weight(1f))
+            T("Atualizar", Pal.Sub, 12.sp, Modifier.clip(RoundedCornerShape(8.dp)).clickable { Engine.updateYtDlp() }.padding(horizontal = 8.dp, vertical = 6.dp))
         }
     }
 }
@@ -384,18 +284,13 @@ private fun Footer() {
 private fun open(ctx: Context, item: Item) {
     val f = item.files.firstOrNull() ?: return
     val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(f.uri), f.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    try {
-        ctx.startActivity(i)
-    } catch (_: Exception) {
+    try { ctx.startActivity(i) } catch (_: Exception) {
         Toast.makeText(ctx, "O arquivo não existe mais ou não há app para abrir", Toast.LENGTH_SHORT).show()
     }
 }
 
 private fun share(ctx: Context, item: Item) {
     val f = item.files.firstOrNull() ?: return
-    val i = Intent(Intent.ACTION_SEND).setType(f.mime).putExtra(Intent.EXTRA_STREAM, Uri.parse(f.uri))
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    try {
-        ctx.startActivity(Intent.createChooser(i, "Compartilhar"))
-    } catch (_: Exception) {}
+    val i = Intent(Intent.ACTION_SEND).setType(f.mime).putExtra(Intent.EXTRA_STREAM, Uri.parse(f.uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try { ctx.startActivity(Intent.createChooser(i, "Compartilhar")) } catch (_: Exception) {}
 }

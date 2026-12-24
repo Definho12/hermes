@@ -44,11 +44,11 @@ private fun realMain() {
     javax.swing.SwingUtilities.invokeAndWait {
         Settings.load()
         Engine.init()
-        if (shot != null) Engine.demo()
+        if (shot != null) { Engine.demo(); UiState.demo = true }
     }
 
     application {
-        val state = rememberWindowState(width = 1080.dp, height = 700.dp)
+        val state = rememberWindowState(width = 1200.dp, height = 800.dp)
         fun quit() {
             Log.w("saindo")
             Settings.save(); Engine.cancelAll(); Engine.saveHistory()
@@ -70,7 +70,7 @@ private fun realMain() {
             icon = painterResource("img/icon.png"),
             state = state,
         ) {
-            window.minimumSize = java.awt.Dimension(860, 540)
+            window.minimumSize = java.awt.Dimension(980, 620)
             SideEffect { Win.window = window; Win.state = state }
             LaunchedEffect(window) { TitleBar.applyDark(window) }
             SwallowTheme { App(window) }
@@ -84,20 +84,29 @@ private fun realMain() {
 @Composable
 private fun ScreenshotRunner(path: String, window: java.awt.Window, done: () -> Unit) {
     LaunchedEffect(Unit) {
+        val MB = 1_048_576L
+        val info = com.guilherme.hermes.shared.Info(
+            "https://www.youtube.com/watch?v=demo", "Pôr do sol em Ouro Preto — timelapse 4K", "Viagem Lenta", "YouTube", 312.0, "demo:b",
+            videos = listOf(2160 to 800, 1440 to 420, 1080 to 210, 720 to 95, 480 to 48, 360 to 30).map { com.guilherme.hermes.shared.VideoOpt(it.first, it.second * MB) },
+            audioBytes = 5 * MB,
+        )
+        val c = com.guilherme.hermes.shared.Choice(com.guilherme.hermes.shared.Mode.Video, 720)
+        fun shot(n: Int) = capture(window, path.replace(".png", "-$n.png"))
         delay(3000)
-        capture(window, path.replace(".png", "-1.png"))
-        UiState.text = "https://www.youtube.com/playlist?list=PLdemo"
-        Settings.choice = Settings.choice
-        delay(800)
-        capture(window, path.replace(".png", "-2.png"))
-        UiState.text = ""
-        UiState.details = Engine.items.firstOrNull { it.state == State.Failed }
-        delay(1000)
-        capture(window, path.replace(".png", "-3.png"))
-        UiState.details = null
-        Engine.items.clear()
-        delay(800)
-        capture(window, path.replace(".png", "-4.png"))
+        // 1: a link read, with a part of it chosen (fits WhatsApp)
+        UiState.text = info.source; UiState.probe = com.guilherme.hermes.shared.Probe.Ready(info); UiState.choice = c.copy(start = 75.0, end = 140.0)
+        delay(1500); shot(1)
+        // 2: the whole video at 720p (too big for WhatsApp: offers to shrink)
+        UiState.choice = c; delay(900); shot(2)
+        // 3: shrinking turned on
+        UiState.choice = c.copy(whatsapp = true); delay(900); shot(3)
+        // 4: reading a link
+        UiState.probe = com.guilherme.hermes.shared.Probe.Reading(info.source); delay(900); shot(4)
+        // 5: what went wrong with a download
+        UiState.text = ""; UiState.probe = com.guilherme.hermes.shared.Probe.Idle
+        UiState.details = Engine.items.firstOrNull { it.state == State.Failed }; delay(1000); shot(5)
+        // 6: first time (nothing yet)
+        UiState.details = null; Engine.items.clear(); delay(900); shot(6)
         done()
     }
 }

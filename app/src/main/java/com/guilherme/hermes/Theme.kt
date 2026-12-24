@@ -10,22 +10,8 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 
-/** Neutral dark base; the soft blue accent only marks the main button, what is selected and what is downloading. */
-object C {
-    val Bg = Color(0xFF101113)
-    val Surface = Color(0xFF16171A)
-    val Field = Color(0xFF121315)
-    val Raised = Color(0xFF1C1E22)
-    val Line = Color(0xFF26282C)
-    val Border = Color(0xFF32353A)
-    val Text = Color(0xFFE8E9EC)
-    val Sub = Color(0xFF9A9EA6)
-    val Faint = Color(0xFF62666D)
-    val Accent = Color(0xFF8FD9AE)
-    val AccentDim = Color(0xFF8FD9AE).copy(alpha = 0.14f)
-    val OnAccent = Color(0xFF0B1F14)
-    val Bad = Color(0xFFF08A7E)
-}
+/** The palette is shared with the PC app (shared/Look.kt). */
+val C = com.guilherme.hermes.shared.Pal
 
 val Inter = FontFamily(
     Font(R.font.inter_regular, FontWeight.Normal),

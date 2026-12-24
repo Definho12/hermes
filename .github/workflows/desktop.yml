@@ -70,12 +70,12 @@ jobs:
         run: bash ci/fonts.sh "$PWD/desktop/src/main/resources/fonts"
       - name: Bundle yt-dlp and ffmpeg
         run: |
-          curl -sSL -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl-shared.zip
+          curl -sSL -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip
           unzip -q ff.zip -d ff
           mkdir -p desktop/bundled/windows
           cp ff/*/bin/* desktop/bundled/windows/
           cp ff/*/LICENSE.txt desktop/bundled/windows/FFMPEG-LICENSE.txt || true
-          curl -sSL -o desktop/bundled/windows/yt-dlp.exe https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
+          curl -sSL -o desktop/bundled/windows/yt-dlp.exe https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp.exe
           ls -la desktop/bundled/windows
       - name: Build
         working-directory: desktop

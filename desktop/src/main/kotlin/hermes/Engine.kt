@@ -6,6 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.guilherme.hermes.shared.Choice
 import com.guilherme.hermes.shared.Formats
+import com.guilherme.hermes.shared.Info
+import com.guilherme.hermes.shared.Media
+import com.guilherme.hermes.shared.Mode
+import com.guilherme.hermes.shared.Whats
 import com.guilherme.hermes.shared.Photos
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +26,12 @@ import java.util.concurrent.TimeUnit
 
 enum class State { Queued, Running, Done, Failed, Canceled }
 
-class Item(val id: Long, val source: String, val choice: Choice, val time: Long = System.currentTimeMillis()) {
+class Item(
+    val id: Long, val source: String, val choice: Choice, val time: Long = System.currentTimeMillis(),
+    /** Cover and length, read from the link before downloading. */
+    val cover: String? = null, val duration: Double? = null,
+) {
+    var bytes by mutableStateOf(0L)
     var state by mutableStateOf(State.Queued)
     var title by mutableStateOf("")
     var pct by mutableStateOf(0f)
@@ -124,7 +133,7 @@ object Engine {
     private fun update(quiet: Boolean) {
         if (!ytdlp.exists()) { if (!quiet) updateStatus = "Só dá para atualizar a cópia do Swallow"; return }
         updateStatus = "Atualizando…"
-        val out = cmd(180, ytdlp.path, "-U") ?: ""
+        val out = cmd(180, ytdlp.path, "--update-to", "nightly") ?: ""
         version = cmd(30, ytdlp.path, "--version")?.trim()?.lines()?.lastOrNull()
         updateStatus = when {
             "up to date" in out.lowercase() -> if (quiet) null else "Já está atualizado"
@@ -146,17 +155,39 @@ object Engine {
 
     private val pyEnv = mapOf("PYTHONIOENCODING" to "utf-8", "PYTHONUTF8" to "1")
 
-    /** Adds one download per link (or one search) in the text. Returns how many were added. */
-    fun enqueue(text: String, choice: Choice): Int {
+    /** Adds one download per link (or one search) in the text. [info]: what was read from a single link. */
+    fun enqueue(text: String, choice: Choice, info: Info? = null): Int {
         val entries = Formats.split(text)
         for (e in entries) {
             val src = Formats.source(e) ?: continue
-            val item = Item(nextId++, src, choice)
+            val i = info?.takeIf { entries.size == 1 }
+            val c = if (i?.isPlaylist == true) choice.copy(playlist = true) else choice
+            val item = Item(nextId++, src, c, cover = i?.thumbnail, duration = i?.duration)
+            i?.title?.let { item.title = it }
             items.add(0, item)
             queue.trySend(item)
         }
-        if (entries.isNotEmpty()) { Settings.choice = choice; Settings.save() }
+        if (entries.isNotEmpty()) { Settings.choice = choice.forNext(); Settings.save() }
         return entries.size
+    }
+
+    @Volatile private var probing: Process? = null
+
+    /** Reads a link without downloading it: title, cover, length, qualities and sizes. */
+    fun probe(source: String): Info {
+        stop(probing)
+        val yt = ytdlpCmd() ?: error("O motor de download (yt-dlp) não foi encontrado")
+        val args = arrayListOf(yt, source) + Media.probeArgs(source)
+        val extra = File(AppDirs.data, "cookies.txt").takeIf { it.isFile }?.let { listOf("--cookies", it.path) }.orEmpty()
+        val p = ProcessBuilder(args + extra).redirectErrorStream(false).apply { environment().putAll(pyEnv) }.start()
+        probing = p
+        val err = StringBuilder()
+        val t = Thread { try { p.errorStream.bufferedReader(Charsets.UTF_8).forEachLine { if (err.length < 20_000) err.appendLine(it) } } catch (_: Exception) {} }.apply { isDaemon = true; start() }
+        val out = p.inputStream.bufferedReader(Charsets.UTF_8).readText()
+        p.waitFor(); t.join(2000)
+        if (probing === p) probing = null
+        val json = Media.jsonIn(out) ?: error(Formats.friendly(err.toString()))
+        return Media.parse(json, source)
     }
 
     fun retry(item: Item) {
@@ -195,7 +226,7 @@ object Engine {
         }
         val tmp = File(AppDirs.tmp, item.id.toString()).apply { deleteRecursively(); mkdirs() }
         val args = arrayListOf(yt, item.source)
-        args += Formats.args(item.choice)
+        args += Formats.args(item.choice, preciseCut = true)
         args += listOf("-o", File(tmp, Formats.TEMPLATE).path)
         if (item.source.startsWith("ytsearch")) args += listOf("--playlist-items", "1")
         ffmpegDir()?.let { args += listOf("--ffmpeg-location", it) }
@@ -256,7 +287,30 @@ object Engine {
             return
         }
 
+        // WhatsApp: if the video came out too big, make it fit (H.264 + AAC, smaller picture)
+        val c = item.choice
+        if (c.whatsapp && c.mode == Mode.Video && !c.playlist && made.size == 1 && made[0].length() > Whats.SAFE) {
+            val f = made[0]
+            val secs = seconds(f) ?: c.length(item.duration)
+            if (secs != null) {
+                var plan = Whats.shrink(secs)
+                var out = File(tmp, "zap-" + f.nameWithoutExtension + ".mp4")
+                for (attempt in 1..2) {
+                    item.message = "Diminuindo para o WhatsApp…"; item.pct = 0f
+                    val ok = shrink(f, out, plan, secs, item)
+                    if (item.state == State.Canceled) { tmp.deleteRecursively(); return }
+                    if (!ok) { item.state = State.Failed; item.message = "Não consegui diminuir o vídeo"; tmp.deleteRecursively(); return }
+                    if (out.length() <= Whats.SAFE) break
+                    plan = plan.copy(videoBps = (plan.videoBps * 0.8).toInt())   // still too big: once more, lighter
+                }
+                val finalFile = File(tmp, f.nameWithoutExtension + ".mp4")
+                f.delete(); out.renameTo(finalFile)
+                made = listOf(finalFile)
+            }
+        }
+
         item.message = "Salvando…"
+        item.bytes = made.sumOf { it.length() }
         val dest = Settings.folder.apply { mkdirs() }
         val moved = made.map { f ->
             var d = File(dest, f.name)
@@ -277,6 +331,43 @@ object Engine {
         Log.w("pronto: ${moved.joinToString { it.name }}")
     }
 
+    private fun ffTool(name: String): String? = ffmpegDir()?.let { File(it, name + exe) }?.takeIf { it.isFile }?.path ?: onPath(name)
+
+    /** Length of a video file in seconds (ffprobe). */
+    internal fun seconds(f: File): Double? =
+        ffTool("ffprobe")?.let { cmd(60, it, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", f.path) }
+            ?.trim()?.lines()?.lastOrNull()?.toDoubleOrNull()
+
+    private val timeRx = Regex("time=(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)")
+
+    /** Re-encodes a video to fit the WhatsApp plan, with progress in the list. */
+    internal fun shrink(input: File, out: File, plan: Whats.Shrink, secs: Double, item: Item): Boolean {
+        val ff = ffTool("ffmpeg") ?: return false
+        val v = plan.videoBps
+        val args = listOf(ff, "-y", "-hide_banner", "-i", input.path, "-vf", "scale=-2:${plan.height}", "-c:v", "libx264", "-preset", "veryfast",
+            "-b:v", "$v", "-maxrate", "${(v * 1.25).toInt()}", "-bufsize", "${v * 2}", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "${plan.audioBps}", "-movflags", "+faststart", out.path)
+        return try {
+            val p = ProcessBuilder(args).redirectErrorStream(true).start()
+            current = p
+            val buf = StringBuilder()
+            p.inputStream.bufferedReader().use { r ->
+                val chunk = CharArray(4096)
+                while (true) {
+                    val n = r.read(chunk); if (n < 0) break
+                    buf.append(chunk, 0, n)
+                    timeRx.findAll(buf).lastOrNull()?.let { m ->
+                        val t = m.groupValues[1].toInt() * 3600 + m.groupValues[2].toInt() * 60 + m.groupValues[3].toDouble()
+                        item.pct = (100 * t / secs).toFloat().coerceIn(0f, 100f)
+                        item.message = "Diminuindo para o WhatsApp · ${item.pct.toInt()}%"
+                    }
+                    if (buf.length > 8000) buf.delete(0, buf.length - 2000)
+                }
+            }
+            p.waitFor() == 0 && out.length() > 0
+        } catch (e: Exception) { Log.error("diminuir vídeo", e); false }
+    }
+
     // ---------- history ----------
 
     private val historyFile get() = File(AppDirs.data, "history.json")
@@ -290,6 +381,7 @@ object Engine {
                     put("id", it.id); put("source", it.source); put("choice", it.choice.encode()); put("time", it.time)
                     put("state", it.state.name); put("title", it.title); put("message", it.message); put("detail", it.detail.take(2000))
                     put("files", JSONArray(it.files.map { f -> f.path }))
+                    put("cover", it.cover ?: ""); put("duration", it.duration ?: -1.0); put("bytes", it.bytes)
                 })
             }
             historyFile.writeText(arr.toString())
@@ -302,7 +394,9 @@ object Engine {
             val arr = JSONArray(historyFile.readText())
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                val it = Item(o.getLong("id"), o.getString("source"), Choice.decode(o.optString("choice")), o.optLong("time"))
+                val it = Item(o.getLong("id"), o.getString("source"), Choice.decode(o.optString("choice")), o.optLong("time"),
+                    o.optString("cover").takeIf { c -> c.isNotBlank() }, o.optDouble("duration", -1.0).takeIf { d -> d > 0 })
+                it.bytes = o.optLong("bytes", 0)
                 it.state = runCatching { State.valueOf(o.getString("state")) }.getOrDefault(State.Failed)
                 it.title = o.optString("title"); it.message = o.optString("message"); it.detail = o.optString("detail"); it.pct = 100f
                 val fs = o.optJSONArray("files") ?: JSONArray()
@@ -316,13 +410,14 @@ object Engine {
     /** For the build machine's screenshots: a few made-up downloads in every state. */
     fun demo() {
         items.clear()
-        fun add(src: String, c: Choice, st: State, title: String, msg: String, pct: Float = 100f, detail: String = "") =
-            Item(nextId++, src, c).also { it.state = st; it.title = title; it.message = msg; it.pct = pct; it.detail = detail; items.add(it) }
-        add("https://www.youtube.com/watch?v=demo1", Choice(), State.Running, "Pôr do sol em Ouro Preto (4K)", "Baixando · 62%", 62f)
-        add("https://www.instagram.com/reel/demo/", Choice(com.guilherme.hermes.shared.Mode.Audio), State.Queued, "", "Na fila", 0f)
-        add("https://www.tiktok.com/@a/video/1", Choice(quality = com.guilherme.hermes.shared.Quality.P720), State.Done, "Receita de pão de queijo", "Pronto")
-        add("https://x.com/a/status/1", Choice(), State.Failed, "", "Esse conteúdo é privado", detail = "ERROR: [twitter] 1: This post is from a private account")
-        add("ytsearch1:lofi para estudar", Choice(com.guilherme.hermes.shared.Mode.Audio), State.Done, "Lofi para estudar - 1 hora", "Pronto")
-        version = "2026.10.22"
+        val MB = 1_048_576L
+        fun add(src: String, c: Choice, st: State, title: String, msg: String, pct: Float = 100f, cover: String? = null, bytes: Long = 0, detail: String = "") =
+            Item(nextId++, src, c, cover = cover).also { it.state = st; it.title = title; it.message = msg; it.pct = pct; it.detail = detail; it.bytes = bytes; items.add(it) }
+        add("https://www.youtube.com/watch?v=demo1", Choice(Mode.Video, 1080), State.Running, "Pôr do sol em Ouro Preto — timelapse 4K", "Baixando · 62%", 62f, "demo:b")
+        add("https://www.tiktok.com/@cozinha/video/1", Choice(Mode.Video, 720, start = 12.0, end = 47.5, whatsapp = true), State.Done,
+            "Receita de pão de queijo em 30 segundos", "Pronto", cover = "demo:c", bytes = 18 * MB)
+        add("https://x.com/a/status/1", Choice(), State.Failed, "", "Esse conteúdo é privado", 0f, detail = "ERROR: [twitter] 1: This post is from a private account")
+        add("ytsearch1:lofi para estudar", Choice(Mode.Audio), State.Done, "Lofi para estudar — 1 hora", "Pronto", cover = "demo:a", bytes = 82 * MB)
+        version = "2026.12.20"
     }
 }

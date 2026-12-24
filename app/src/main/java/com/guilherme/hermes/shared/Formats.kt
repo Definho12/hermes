@@ -8,6 +8,7 @@ package com.guilherme.hermes.shared
 
 enum class Mode { Video, Audio }
 
+/** Ready-made qualities, used when the link could not be read beforehand (several links at once). */
 enum class Quality(val label: String, val height: Int?) {
     Best("Melhor", null),
     P1080("1080p", 1080),
@@ -22,23 +23,51 @@ enum class AudioFormat(val label: String) {
 
 data class Choice(
     val mode: Mode = Mode.Video,
-    val quality: Quality = Quality.Best,
+    /** Highest picture wanted (null = the best there is). */
+    val height: Int? = null,
     val audio: AudioFormat = AudioFormat.Mp3,
     val playlist: Boolean = false,
+    /** Only a part of the video, in seconds (null = from the start / to the end). */
+    val start: Double? = null,
+    val end: Double? = null,
+    /** Make the video small enough for WhatsApp (shrinks it only if it does not fit). */
+    val whatsapp: Boolean = false,
 ) {
-    /** Short text for the list, e.g. "Vídeo · 720p" or "Áudio · MP3". */
-    val label: String get() = when (mode) {
-        Mode.Video -> "Vídeo · ${quality.label}"
-        Mode.Audio -> "Áudio · ${audio.label}"
-    } + if (playlist) " · playlist" else ""
+    val trimmed: Boolean get() = start != null || end != null
 
-    fun encode(): String = "${mode.name}|${quality.name}|${audio.name}|$playlist"
+    /** Length of what will be downloaded, given the whole video's length. */
+    fun length(duration: Double?): Double? = when {
+        !trimmed -> duration
+        else -> (end ?: duration)?.let { it - (start ?: 0.0) }
+    }
+
+    /** Short text for the list, e.g. "Vídeo · 720p · 0:30–1:45". */
+    val label: String get() = buildString {
+        append(when (mode) {
+            Mode.Video -> "Vídeo · " + (height?.let { Media.heightLabel(it) } ?: "melhor")
+            Mode.Audio -> "Áudio · ${audio.label}"
+        })
+        if (trimmed) append(" · ${Clock.format(start ?: 0.0)}–${end?.let { Clock.format(it) } ?: "fim"}")
+        if (whatsapp && mode == Mode.Video) append(" · WhatsApp")
+        if (playlist) append(" · playlist")
+    }
+
+    fun encode(): String = listOf("v2", mode.name, height?.toString() ?: "", audio.name, playlist.toString(),
+        start?.toString() ?: "", end?.toString() ?: "", whatsapp.toString()).joinToString("|")
+
+    /** The same options without anything that only makes sense for one video (the trim). */
+    fun forNext(): Choice = copy(start = null, end = null, playlist = false)
 
     companion object {
         fun decode(s: String?): Choice {
             val p = s?.split('|') ?: return Choice()
             return try {
-                Choice(Mode.valueOf(p[0]), Quality.valueOf(p[1]), AudioFormat.valueOf(p[2]), p.getOrNull(3) == "true")
+                if (p[0] == "v2") Choice(
+                    Mode.valueOf(p[1]), p[2].toIntOrNull(), AudioFormat.valueOf(p[3]), p[4] == "true",
+                    p[5].toDoubleOrNull(), p[6].toDoubleOrNull(), p.getOrNull(7) == "true",
+                )
+                // the first version kept a ready-made quality
+                else Choice(Mode.valueOf(p[0]), Quality.valueOf(p[1]).height, AudioFormat.valueOf(p[2]), p.getOrNull(3) == "true")
             } catch (_: Exception) {
                 Choice()
             }
@@ -55,11 +84,11 @@ object Formats {
      * Video: best picture up to the chosen height, preferring H.264 + AAC so it plays everywhere,
      * joined into one MP4. Audio: MP3 at the best quality, or the original stream with no re-encode.
      */
-    fun args(c: Choice): List<String> {
+    fun args(c: Choice, preciseCut: Boolean = true, cutHere: Boolean = true): List<String> {
         val a = ArrayList<String>()
         when (c.mode) {
             Mode.Video -> {
-                val res = c.quality.height?.let { "res:$it" } ?: "res"
+                val res = c.height?.let { "res:$it" } ?: "res"
                 a += listOf("-f", "bv*+ba/b")
                 a += listOf("-S", "$res,vcodec:h264,acodec:aac,ext:mp4:m4a")
                 a += listOf("--merge-output-format", "mp4")
@@ -71,10 +100,17 @@ object Formats {
                 a += listOf("--embed-thumbnail", "--convert-thumbnails", "jpg", "--embed-metadata")
             }
         }
+        // only a part: yt-dlp fetches just that part; "precise" re-encodes the edges so it starts on the exact second
+        if (c.trimmed && cutHere && !c.playlist) {
+            a += listOf("--download-sections", "*${secs(c.start ?: 0.0)}-${c.end?.let { secs(it) } ?: "inf"}")
+            if (preciseCut && c.mode == Mode.Video) a += "--force-keyframes-at-cuts"
+        }
         a += if (c.playlist) "--yes-playlist" else "--no-playlist"
         a += listOf("--no-mtime", "--windows-filenames", "--retries", "5", "--fragment-retries", "5", "--newline")
         return a
     }
+
+    private fun secs(v: Double): String = String.format(java.util.Locale.ROOT, "%.2f", v).trimEnd('0').trimEnd('.')
 
     /** File name template: the title, cut so it never gets too long for the phone or Windows. */
     const val TEMPLATE = "%(title).120B.%(ext)s"
@@ -146,6 +182,7 @@ object Formats {
         line.startsWith("[EmbedThumbnail]") -> "Colocando a capa…"
         line.startsWith("[Metadata]") -> "Colocando o nome…"
         line.startsWith("[VideoConvertor]") || line.startsWith("[VideoRemuxer]") -> "Convertendo o vídeo…"
+        line.contains("--download-sections") || line.startsWith("[download] Downloading section") -> "Baixando o trecho…"
         else -> null
     }
 

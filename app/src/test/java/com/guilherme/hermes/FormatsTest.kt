@@ -4,7 +4,6 @@ import com.guilherme.hermes.shared.AudioFormat
 import com.guilherme.hermes.shared.Choice
 import com.guilherme.hermes.shared.Formats
 import com.guilherme.hermes.shared.Mode
-import com.guilherme.hermes.shared.Quality
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -13,7 +12,7 @@ import org.junit.Test
 
 class FormatsTest {
     @Test fun videoAsksForMp4UpToTheHeight() {
-        val a = Formats.args(Choice(Mode.Video, Quality.P720))
+        val a = Formats.args(Choice(Mode.Video, 720))
         assertTrue(a.contains("res:720,vcodec:h264,acodec:aac,ext:mp4:m4a"))
         assertEquals("mp4", a[a.indexOf("--merge-output-format") + 1])
         assertTrue(a.contains("--no-playlist"))
@@ -21,7 +20,7 @@ class FormatsTest {
     }
 
     @Test fun bestVideoHasNoLimit() {
-        val a = Formats.args(Choice(Mode.Video, Quality.Best))
+        val a = Formats.args(Choice(Mode.Video, null))
         assertTrue(a.contains("res,vcodec:h264,acodec:aac,ext:mp4:m4a"))
     }
 
@@ -35,7 +34,7 @@ class FormatsTest {
     }
 
     @Test fun choiceSurvivesSaving() {
-        val c = Choice(Mode.Audio, Quality.P480, AudioFormat.Original, true)
+        val c = Choice(Mode.Audio, 480, AudioFormat.Original, true, 3.5, 70.0, true)
         assertEquals(c, Choice.decode(c.encode()))
         assertEquals(Choice(), Choice.decode("lixo"))
     }

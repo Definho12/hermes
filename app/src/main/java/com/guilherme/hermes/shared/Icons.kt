@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Small line icons, drawn by hand so the app stays light. */
-enum class Ico { Mark, Video, Audio, Paste, Check, Alert, Close, Retry, Share, Open, Stop, Search, Folder }
+enum class Ico { Mark, Video, Audio, Paste, Check, Alert, Close, Retry, Share, Open, Stop, Search, Folder, Cut, Chat, Minus, Plus, Down, Clock, Image, More }
 
 @Composable
 fun Icon(i: Ico, color: Color, size: Dp = 18.dp, modifier: Modifier = Modifier) {
@@ -89,6 +89,25 @@ fun DrawScope.drawIco(i: Ico, color: Color) {
         Ico.Folder -> {
             path(0.14f, 0.3f, 0.14f, 0.78f, 0.86f, 0.78f, 0.86f, 0.38f, 0.5f, 0.38f, 0.42f, 0.26f, 0.18f, 0.26f, close = true)
         }
+        Ico.Cut -> {   // scissors
+            drawCircle(color, 0.12f * s, p(0.28f, 0.72f), style = st)
+            drawCircle(color, 0.12f * s, p(0.72f, 0.72f), style = st)
+            line(0.36f, 0.62f, 0.7f, 0.16f); line(0.64f, 0.62f, 0.3f, 0.16f)
+        }
+        Ico.Chat -> {  // speech bubble with a tail (messages / WhatsApp)
+            drawCircle(color, 0.33f * s, p(0.52f, 0.47f), style = st)
+            path(0.3f, 0.72f, 0.2f, 0.86f, 0.4f, 0.8f)
+        }
+        Ico.Minus -> line(0.26f, 0.5f, 0.74f, 0.5f)
+        Ico.Plus -> { line(0.26f, 0.5f, 0.74f, 0.5f); line(0.5f, 0.26f, 0.5f, 0.74f) }
+        Ico.Down -> { line(0.5f, 0.16f, 0.5f, 0.66f); path(0.3f, 0.47f, 0.5f, 0.67f, 0.7f, 0.47f); line(0.22f, 0.84f, 0.78f, 0.84f) }
+        Ico.Clock -> { drawCircle(color, 0.36f * s, p(0.5f, 0.5f), style = st); path(0.5f, 0.3f, 0.5f, 0.5f, 0.64f, 0.6f) }
+        Ico.Image -> {
+            drawRoundRect(color, p(0.14f, 0.2f), Size(0.72f * s, 0.6f * s), CornerRadius(0.1f * s), style = st)
+            path(0.2f, 0.72f, 0.42f, 0.5f, 0.56f, 0.62f, 0.66f, 0.54f, 0.8f, 0.7f)
+            drawCircle(color, 0.06f * s, p(0.64f, 0.36f))
+        }
+        Ico.More -> { for (x in listOf(0.26f, 0.5f, 0.74f)) drawCircle(color, w * 0.9f, p(x, 0.5f)) }
         Ico.Search -> {
             drawCircle(color, 0.24f * s, p(0.44f, 0.44f), style = st)
             line(0.62f, 0.62f, 0.82f, 0.82f)

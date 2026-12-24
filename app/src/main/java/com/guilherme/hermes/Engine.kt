@@ -9,6 +9,10 @@ import android.util.Log
 import android.webkit.MimeTypeMap
 import com.guilherme.hermes.shared.Choice
 import com.guilherme.hermes.shared.Formats
+import com.guilherme.hermes.shared.Info
+import com.guilherme.hermes.shared.Media
+import com.guilherme.hermes.shared.Mode
+import com.guilherme.hermes.shared.Whats
 import com.guilherme.hermes.shared.Photos
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -44,6 +48,12 @@ data class Item(
     val detail: String = "",
     val files: List<Saved> = emptyList(),
     val time: Long = System.currentTimeMillis(),
+    /** The cover shown in the list (from the link, read before downloading). */
+    val cover: String? = null,
+    /** Length of the whole video in seconds, when known. */
+    val duration: Double? = null,
+    /** Size of what was saved. */
+    val bytes: Long = 0,
 ) {
     val site: String get() = Formats.site(source)
     val active: Boolean get() = state == State.Queued || state == State.Running
@@ -122,20 +132,40 @@ object Engine {
         }
     }
 
-    /** Adds one download per link (or one search) in the text. Returns how many were added. */
-    fun enqueue(text: String, choice: Choice): Int {
+    /**
+     * Adds one download per link (or one search) in the text. [info] is what was read from the
+     * link beforehand (title, cover, length), when there is a single one. Returns how many were added.
+     */
+    fun enqueue(text: String, choice: Choice, info: Info? = null): Int {
         val entries = Formats.split(text)
         for (e in entries) {
             val src = Formats.source(e) ?: continue
             val id = ids.incrementAndGet()
-            _items.update { listOf(Item(id, src, choice)) + it }
+            val i = info?.takeIf { entries.size == 1 }
+            val c = if (i?.isPlaylist == true) choice.copy(playlist = true) else choice
+            _items.update { listOf(Item(id, src, c, title = i?.title.orEmpty(), cover = i?.thumbnail, duration = i?.duration)) + it }
             queue.trySend(id)
         }
         if (entries.isNotEmpty()) {
-            lastChoice = choice
+            lastChoice = choice.forNext()
             DownloadService.start(app)
         }
         return entries.size
+    }
+
+    /** Reads a link without downloading it: title, cover, length, qualities and sizes. */
+    suspend fun probe(source: String): Info = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        if (!ready.await()) error("O motor de download não iniciou")
+        try { YoutubeDL.destroyProcessById("probe") } catch (_: Throwable) {}
+        val req = YoutubeDLRequest(source)
+        req.addCommands(Media.probeArgs(source))
+        val out = try {
+            YoutubeDL.execute(req, "probe", false, null).out
+        } catch (e: Throwable) {
+            error(Formats.friendly(e.message ?: ""))
+        }
+        val json = Media.jsonIn(out) ?: error(Formats.friendly(out))
+        Media.parse(json, source)
     }
 
     fun retry(id: Long) {
@@ -172,7 +202,7 @@ object Engine {
     private fun doUpdate(): Boolean {
         _updateStatus.value = "Atualizando…"
         return try {
-            val r = YoutubeDL.updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE)
+            val r = YoutubeDL.updateYoutubeDL(app, YoutubeDL.UpdateChannel.NIGHTLY)
             _version.value = YoutubeDL.version(app)
             _updateStatus.value = if (r == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE) "Já está atualizado" else "Atualizado!"
             true
@@ -199,8 +229,12 @@ object Engine {
             return
         }
         val dir = File(app.cacheDir, "dl/$id").apply { deleteRecursively(); mkdirs() }
+        val c = item.choice
+        // A part of a video up to 20 minutes: download it whole and cut it here to the exact
+        // second (yt-dlp alone would start at the nearest keyframe). Longer ones: only the part.
+        val cutHere = c.trimmed && c.mode == Mode.Video && !c.playlist && (item.duration ?: Double.MAX_VALUE) <= 20 * 60
         val req = YoutubeDLRequest(item.source)
-        req.addCommands(Formats.args(item.choice))
+        req.addCommands(Formats.args(c, preciseCut = false, cutHere = !cutHere))
         req.addOption("-o", File(dir, Formats.TEMPLATE).absolutePath)
         if (item.source.startsWith("ytsearch")) req.addOption("--playlist-items", "1")
 
@@ -252,7 +286,38 @@ object Engine {
             return
         }
 
+        // exact cut and/or WhatsApp size, with the phone's video encoder
+        if (made.size == 1 && c.mode == Mode.Video && !c.playlist && made[0].extension.lowercase() in setOf("mp4", "mkv", "webm", "mov")) {
+            val f = made[0]
+            val whole = Edit.seconds(f) ?: item.duration
+            val len = if (cutHere) c.length(whole) else whole
+            val predicted = if (cutHere && whole != null && len != null && whole > 0) (f.length() * (len / whole)).toLong() else f.length()
+            val shrink = if (c.whatsapp && predicted > Whats.SAFE && len != null) Whats.shrink(len) else null
+            if (cutHere || shrink != null) {
+                val out = File(dir, "editado-" + f.nameWithoutExtension + ".mp4")
+                val what = if (shrink != null) "Diminuindo para o WhatsApp" else "Cortando o trecho"
+                set(id) { it.copy(message = "$what…", pct = 0f) }
+                try {
+                    Edit.run(app, f, out, if (cutHere) c.start else null, if (cutHere) c.end else null, shrink) { p ->
+                        set(id) { it.copy(message = "$what · $p%", pct = p.toFloat()) }
+                    }
+                    if (id in canceled) { dir.deleteRecursively(); return }
+                    val finalName = File(dir, f.nameWithoutExtension + ".mp4")
+                    f.delete(); out.renameTo(finalName)
+                    made = listOf(finalName)
+                } catch (e: Throwable) {
+                    Log.e(TAG, "edit failed", e)
+                    if (id in canceled) { dir.deleteRecursively(); return }
+                    set(id) { it.copy(state = State.Failed, message = if (shrink != null) "Não consegui diminuir o vídeo" else "Não consegui cortar o trecho",
+                        detail = e.stackTraceToString().take(3000)) }
+                    dir.deleteRecursively()
+                    return
+                }
+            }
+        }
+
         set(id) { it.copy(message = "Salvando…", pct = 100f) }
+        val bytes = made.sumOf { it.length() }
         val saved = ArrayList<Saved>()
         var saveError = ""
         for (f in made) {
@@ -270,7 +335,7 @@ object Engine {
         }
         val title = if (saved.size == 1) saved[0].name.substringBeforeLast('.') else get(id)?.title.orEmpty()
         val msg = if (saved.size == 1) "Pronto" else "Pronto · ${saved.size} arquivos"
-        set(id) { it.copy(state = State.Done, message = msg, pct = 100f, files = saved, title = title.ifBlank { it.title }, detail = "") }
+        set(id) { it.copy(state = State.Done, message = msg, pct = 100f, files = saved, title = it.title.ifBlank { title }, detail = "", bytes = bytes) }
         DownloadService.notifyDone(app, get(id)!!)
     }
 
@@ -323,6 +388,21 @@ object Engine {
         return Saved(uri.toString(), name, mime)
     }
 
+    /** A few made-up downloads in every state, for the build machine's screenshots. */
+    fun demo() {
+        val MB = 1_048_576L
+        _items.value = listOf(
+            Item(1, "https://www.youtube.com/watch?v=demo1", Choice(Mode.Video, 1080), State.Running, "Pôr do sol em Ouro Preto — timelapse 4K",
+                62f, "Baixando · 62%", cover = "demo:b", duration = 312.0),
+            Item(2, "https://www.tiktok.com/@cozinha/video/1", Choice(Mode.Video, 720, start = 12.0, end = 47.5, whatsapp = true), State.Done,
+                "Receita de pão de queijo em 30 segundos", 100f, "Pronto", files = listOf(Saved("", "a.mp4", "video/mp4")), cover = "demo:c", bytes = 18 * MB),
+            Item(3, "https://x.com/a/status/1", Choice(), State.Failed, "", 0f, "Esse conteúdo é privado", detail = "ERROR: [twitter] 1: private"),
+            Item(4, "ytsearch1:lofi para estudar", Choice(Mode.Audio), State.Done, "Lofi para estudar — 1 hora", 100f, "Pronto",
+                files = listOf(Saved("", "a.mp3", "audio/mpeg")), cover = "demo:a", bytes = 82 * MB),
+        )
+        _version.value = "2026.12.20"
+    }
+
     // ---------- history (finished downloads survive closing the app) ----------
 
     private fun saveHistory() {
@@ -332,6 +412,7 @@ object Engine {
                 put("id", it.id); put("source", it.source); put("choice", it.choice.encode())
                 put("state", it.state.name); put("title", it.title); put("message", it.message)
                 put("detail", it.detail.take(2000)); put("time", it.time)
+                put("cover", it.cover ?: ""); put("duration", it.duration ?: -1.0); put("bytes", it.bytes)
                 put("files", JSONArray().apply {
                     it.files.forEach { s -> put(JSONObject().put("uri", s.uri).put("name", s.name).put("mime", s.mime)) }
                 })
@@ -350,6 +431,8 @@ object Engine {
                 state = runCatching { State.valueOf(o.getString("state")) }.getOrDefault(State.Failed),
                 title = o.optString("title"), pct = 100f, message = o.optString("message"),
                 detail = o.optString("detail"), time = o.optLong("time"),
+                cover = o.optString("cover").takeIf { it.isNotBlank() }, duration = o.optDouble("duration", -1.0).takeIf { it > 0 },
+                bytes = o.optLong("bytes", 0),
                 files = (0 until fs.length()).map { k ->
                     val s = fs.getJSONObject(k); Saved(s.getString("uri"), s.getString("name"), s.getString("mime"))
                 },
