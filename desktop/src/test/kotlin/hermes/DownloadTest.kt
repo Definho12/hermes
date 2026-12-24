@@ -61,6 +61,7 @@ class DownloadTest {
         assertTrue("shrink failed: ${Engine.lastFfmpeg}", Engine.shrink(video.files.single(), small, Whats.Shrink(240, 150_000, 64_000, false), 10.0, Item(1, url, Choice())))
         assertEquals("240", ffprobe(small, "stream=height"))
         assertEquals("h264", ffprobe(small, "stream=codec_name"))
-        assertTrue("small ${small.length()} vs ${video.bytes}", small.length() < video.bytes)
+        // what was asked: (150 + 64) kbit/s × 10 s ≈ 270 KB, with some room
+        assertTrue("small is ${small.length()} bytes", small.length() < 450_000)
     }
 }
