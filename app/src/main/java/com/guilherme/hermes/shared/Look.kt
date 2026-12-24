@@ -97,6 +97,13 @@ fun T(
 ) = Text(text, color = color, fontSize = size, fontWeight = weight, fontFamily = font, maxLines = lines,
     overflow = TextOverflow.Ellipsis, modifier = modifier, textAlign = align, lineHeight = lineHeight)
 
+/** Same, with the layout right after the size (T("…", color, 12.sp, Modifier.padding(…))). */
+@Composable
+fun T(
+    text: String, color: Color, size: TextUnit, modifier: Modifier, lines: Int = Int.MAX_VALUE,
+    lineHeight: TextUnit = TextUnit.Unspecified, weight: FontWeight = FontWeight.Normal,
+) = T(text, color, size, weight, modifier, lines, null, lineHeight)
+
 /** Small grey caps above a group of options. */
 @Composable
 fun Label(text: String, modifier: Modifier = Modifier) =
