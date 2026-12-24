@@ -41,10 +41,10 @@ class DownloadTest {
         val (bad, part, audio, video) = Engine.items.toList()  // newest first
         println(Engine.items.joinToString("\n") { "${it.state} ${it.message} ${it.files} ${it.bytes} ${it.detail.takeLast(600)}" })
         assertEquals(State.Done, video.state)
-        assertTrue(video.files.single().name.endsWith(".mp4"))
-        assertTrue(video.bytes > 10_000)
+        assertTrue("video file: ${video.files}", video.files.single().name.endsWith(".mp4"))
+        assertTrue("video bytes: ${video.bytes}", video.bytes > 10_000)
         assertEquals(State.Done, audio.state)
-        assertTrue(audio.files.single().name.endsWith(".mp3"))
+        assertTrue("audio file: ${audio.files} ${audio.message}", audio.files.single().name.endsWith(".mp3"))
         assertEquals(State.Failed, bad.state)
         assertEquals("Sem internet ou o site não respondeu", bad.message)
 
@@ -54,13 +54,13 @@ class DownloadTest {
         assertTrue("part is $secs s long", secs in 2.7..3.3)
 
         // the same title three times in the same folder gets new names, never replacing
-        assertEquals(3, out.listFiles()!!.size)
+        assertEquals("files: ${out.listFiles()!!.map { it.name }}", 3, out.listFiles()!!.size)
 
         // making a video fit WhatsApp: smaller picture, H.264 + AAC
         val small = File(out, "pequeno.mp4")
-        assertTrue(Engine.shrink(video.files.single(), small, Whats.Shrink(240, 150_000, 64_000, false), 10.0, Item(1, url, Choice())))
+        assertTrue("shrink failed: ${Engine.lastFfmpeg}", Engine.shrink(video.files.single(), small, Whats.Shrink(240, 150_000, 64_000, false), 10.0, Item(1, url, Choice())))
         assertEquals("240", ffprobe(small, "stream=height"))
         assertEquals("h264", ffprobe(small, "stream=codec_name"))
-        assertTrue(small.length() < video.bytes)
+        assertTrue("small ${small.length()} vs ${video.bytes}", small.length() < video.bytes)
     }
 }

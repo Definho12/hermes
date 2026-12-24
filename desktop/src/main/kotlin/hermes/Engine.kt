@@ -340,6 +340,9 @@ object Engine {
 
     private val timeRx = Regex("time=(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)")
 
+    /** The end of what ffmpeg said the last time (for the log and the tests). */
+    @Volatile var lastFfmpeg = ""
+
     /** Re-encodes a video to fit the WhatsApp plan, with progress in the list. */
     internal fun shrink(input: File, out: File, plan: Whats.Shrink, secs: Double, item: Item): Boolean {
         val ff = ffTool("ffmpeg") ?: return false
@@ -364,8 +367,11 @@ object Engine {
                     if (buf.length > 8000) buf.delete(0, buf.length - 2000)
                 }
             }
-            p.waitFor() == 0 && out.length() > 0
-        } catch (e: Exception) { Log.error("diminuir vídeo", e); false }
+            val ok = p.waitFor() == 0 && out.length() > 0
+            lastFfmpeg = buf.takeLast(1500).toString()
+            if (!ok) Log.w("ffmpeg falhou: $lastFfmpeg")
+            ok
+        } catch (e: Exception) { Log.error("diminuir vídeo", e); lastFfmpeg = e.toString(); false }
     }
 
     // ---------- history ----------
