@@ -70,13 +70,18 @@ jobs:
         run: bash ci/fonts.sh "$PWD/desktop/src/main/resources/fonts"
       - name: Bundle yt-dlp and ffmpeg
         run: |
-          curl -sSL -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip
-          unzip -q ff.zip -d ff
+          set -e
+          curl -fsSL -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip
+          ls -la ff.zip
+          # 7-Zip comes with the Windows build machine (unzip may not)
+          7z x ff.zip -off -y > /dev/null || { echo "::error::não consegui abrir o ff.zip"; exit 1; }
           mkdir -p desktop/bundled/windows
           cp ff/*/bin/* desktop/bundled/windows/
           cp ff/*/LICENSE.txt desktop/bundled/windows/FFMPEG-LICENSE.txt || true
-          curl -sSL -o desktop/bundled/windows/yt-dlp.exe https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp.exe
+          curl -fsSL -o desktop/bundled/windows/yt-dlp.exe https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp.exe \
+            || { echo "::error::não consegui baixar o yt-dlp.exe"; exit 1; }
           ls -la desktop/bundled/windows
+          test -f desktop/bundled/windows/ffmpeg.exe || { echo "::error::ffmpeg.exe não veio no pacote"; exit 1; }
       - name: Build
         working-directory: desktop
         run: |
